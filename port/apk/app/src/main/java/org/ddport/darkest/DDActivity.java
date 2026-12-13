@@ -150,6 +150,7 @@ public class DDActivity extends Activity implements SurfaceHolder.Callback {
     private static final int SCANCODE_ESCAPE = 41;   // SDL_SCANCODE_ESCAPE
     private static final int PICK_INSTALLER = 1;     // request codes of the file pickers
     private static final int IMPORT_SAVES = 2, EXPORT_SAVES = 3, PICK_MODS = 4;
+private static final int IMPORT_WINDOWS_FOLDER = 5;
     private static final String SAVE_OPTIONS = "persist.options.json";   // the game's options, in the save folder
     private static final long SAVES_MAX_BYTES = 100_000_000;   // saves are a few MB; a bigger file isn't read
     private static final String NOT_SAVES =
