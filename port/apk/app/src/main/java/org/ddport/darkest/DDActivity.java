@@ -872,6 +872,7 @@ action.setOnClickListener(b -> {
     private void pickFiles() {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_INSTALLER);
+    }
     /** Picks an already extracted Windows game folder. */
 private void pickWindowsFolder() {
     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
