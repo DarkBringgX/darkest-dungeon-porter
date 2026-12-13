@@ -28,7 +28,7 @@ jobs:
           java-version: "17"
 
       - - name: Set up Android SDK
-  uses: android-actions/setup-android@v4
+         uses: android-actions/setup-android@v4
 
       - name: Install build components
         shell: bash
