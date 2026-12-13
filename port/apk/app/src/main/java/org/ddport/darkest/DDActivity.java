@@ -423,8 +423,28 @@ private static final int IMPORT_WINDOWS_FOLDER = 5;
             case GAME_FILES:
                 title = "Game files";
                 gameFilesPage(c, card, installed);
-                action = button(c, installed ? "Add DLC" : "Import game", BUTTON, TEXT);
-                action.setOnClickListener(b -> pickFiles());
+                
+action = button(c, installed ? "Add DLC" : "Import game", BUTTON, TEXT);
+action.setOnClickListener(b -> {
+    if (installed) {
+        pickFiles();
+    } else {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Import game")
+                .setItems(new String[]{
+                        "Linux installer / Steam ZIP",
+                        "Windows game folder"
+                }, (dialog, which) -> {
+                    if (which == 0) {
+                        pickFiles();
+                    } else {
+                        pickWindowsFolder();
+                    }
+                })
+                .show();
+    }
+});
+
                 break;
             case MODS:
                 title = "Mods";
@@ -852,7 +872,13 @@ private static final int IMPORT_WINDOWS_FOLDER = 5;
     private void pickFiles() {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_INSTALLER);
-    }
+    /** Picks an already extracted Windows game folder. */
+private void pickWindowsFolder() {
+    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+    startActivityForResult(intent, IMPORT_WINDOWS_FOLDER);
+}
 
     /** The system file picker, for one or more archives of mods. */
     private void pickMods() {
@@ -891,7 +917,21 @@ private static final int IMPORT_WINDOWS_FOLDER = 5;
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (resultCode != RESULT_OK || data == null)
-            return;
+            return;    if (requestCode == IMPORT_WINDOWS_FOLDER && data.getData() != null) {
+        Uri folder = data.getData();
+
+        try {
+            getContentResolver().takePersistableUriPermission(
+                    folder,
+                    data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION
+            );
+        } catch (SecurityException e) {
+            Log.w(TAG, "Could not persist folder permission", e);
+        }
+
+        importWindowsFolder(folder);
+        return;
+        }
         if (requestCode == IMPORT_SAVES && data.getData() != null)
             saveTask("Importing saves.", "Saves imported", "Couldn't import saves", () -> unpackSaves(data.getData()));
         if (requestCode == EXPORT_SAVES && data.getData() != null)
@@ -2116,6 +2156,140 @@ private static final int IMPORT_WINDOWS_FOLDER = 5;
     private File gameDir() {
         return new File(getExternalFilesDir(null), "game");
     }
+    
+/** Separate storage for imported Windows game files. */
+private File windowsGameDir() {
+    return new File(getExternalFilesDir(null), "windows-game");
+}
+
+/** Imports an extracted Windows game folder. */
+private void importWindowsFolder(Uri treeUri) {
+    ProgressBar bar = progressScreen(
+            "Importing Windows game folder. Please keep the app open."
+    );
+
+    new Thread(() -> {
+        File temp = new File(getExternalFilesDir(null), "windows-game.import");
+        File destination = windowsGameDir();
+
+        try {
+            deleteTree(temp);
+            if (!temp.mkdirs()) {
+                throw new IOException("Could not create import folder.");
+            }
+
+            String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri rootUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri, rootId
+            );
+
+            copySafDirectory(treeUri, rootUri, temp);
+
+            if (!new File(temp, "_windowsnosteam").isDirectory()) {
+                throw new IOException(
+                        "Could not find _windowsnosteam. Select the folder "
+                        + "containing that folder."
+                );
+            }
+
+            if (!new File(temp, "campaign").isDirectory()
+                    || !new File(temp, "dungeons").isDirectory()) {
+                throw new IOException(
+                        "This does not look like a complete game folder."
+                );
+            }
+
+            deleteTree(destination);
+
+            if (!temp.renameTo(destination)) {
+                throw new IOException("Could not finish importing the folder.");
+            }
+
+            handler.post(() -> showLaunchScreen(
+                    "Windows game imported",
+                    "The Windows game files were copied successfully. "
+                    + "A Windows-compatible runtime is not available yet."
+            ));
+
+        } catch (Exception e) {
+            Log.e(TAG, "Windows folder import failed", e);
+            try {
+                deleteTree(temp);
+            } catch (IOException cleanupError) {
+                Log.e(TAG, "Import cleanup failed", cleanupError);
+            }
+
+            String message = e.getMessage() != null
+                    ? e.getMessage() : e.toString();
+
+            handler.post(() -> showLaunchScreen(
+                    "Windows import failed", message
+            ));
+        }
+    }).start();
+}
+
+/** Recursively copies a selected Android Storage Access Framework folder. */
+private void copySafDirectory(
+        Uri treeUri, Uri directoryUri, File destination
+) throws IOException {
+
+    if (!destination.exists() && !destination.mkdirs()) {
+        throw new IOException("Could not create folder: " + destination);
+    }
+
+    Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+            treeUri,
+            DocumentsContract.getDocumentId(directoryUri)
+    );
+
+    String[] columns = {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+    };
+
+    try (Cursor cursor = getContentResolver().query(
+            childrenUri, columns, null, null, null)) {
+
+        if (cursor == null) {
+            throw new IOException("Could not read the selected folder.");
+        }
+
+        while (cursor.moveToNext()) {
+            String id = cursor.getString(0);
+            String name = cursor.getString(1);
+            String mime = cursor.getString(2);
+
+            if (name == null || name.isEmpty()
+                    || name.equals(".") || name.equals("..")
+                    || name.contains("/") || name.contains("\\")) {
+                throw new IOException("Invalid file name in game folder.");
+            }
+
+            File output = new File(destination, name);
+            Uri childUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri, id
+            );
+
+            if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                copySafDirectory(treeUri, childUri, output);
+            } else {
+                try (InputStream input =
+                             getContentResolver().openInputStream(childUri);
+                     OutputStream out = new FileOutputStream(output)) {
+
+                    if (input == null) {
+                        throw new IOException("Could not read: " + name);
+                    }
+
+                    copy(input, out);
+                }
+            }
+        }
+    }
+}
+
 
     private File gameBinary() {
         return new File(gameDir(), GAME_BINARY);
