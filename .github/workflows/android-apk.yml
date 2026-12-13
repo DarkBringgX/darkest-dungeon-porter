@@ -30,17 +30,32 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install build components
-        shell: bash
+      - name: Install Android build components
+        shell: pwsh
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "platform-tools" \
-            "ndk;27.1.12297006" \
-            "cmake;3.22.1" \
+          $sdkmanager = Get-ChildItem `
+            -Path "$env:ANDROID_HOME\cmdline-tools" `
+            -Filter "sdkmanager.bat" `
+            -Recurse |
+            Select-Object -First 1
+
+          if (-not $sdkmanager) {
+            throw "sdkmanager.bat not found"
+          }
+
+          Write-Host "Using: $($sdkmanager.FullName)"
+
+          & $sdkmanager.FullName --install `
+            "platforms;android-35" `
+            "build-tools;35.0.0" `
+            "platform-tools" `
+            "ndk;27.1.12297006" `
+            "cmake;3.22.1" `
             "cmake;4.1.2"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Android SDK component installation failed"
+          }
 
       - name: Build native libraries
         shell: bash
